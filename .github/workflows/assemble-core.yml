@@ -1,34 +1,41 @@
-name: assemble-core
+name: assemble-core-from-hf
+
 on:
   workflow_dispatch:
   push:
     branches: [assemble-core-run]
+
 permissions:
   contents: write
+
 jobs:
-  assemble:
+  sync-core:
     runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      HF_BASE: https://huggingface.co/Ryoki824/SubtitleAi_Station_Payload/resolve/main
     steps:
-      - name: Download parts
-        env:
-          GH_TOKEN: ${{ github.token }}
+      - name: Fetch manifest from HF
         run: |
-          mkdir parts
-          cd parts
-          gh release download payload --repo ${{ github.repository }} --pattern 'payload_core.zip.part*'
-          ls -la
-      - name: Join and verify
+          curl -sL --retry 5 -o version.txt "$HF_BASE/version.txt"
+          cat version.txt
+          CORE_LINE=$(grep '^file.payload_core.zip=' version.txt)
+          echo "CORE_SIZE=$(echo "$CORE_LINE" | cut -d= -f2 | cut -d, -f1)" >> $GITHUB_ENV
+          echo "CORE_HASH=$(echo "$CORE_LINE" | cut -d= -f2 | cut -d, -f2)" >> $GITHUB_ENV
+      - name: Check current release core size
         run: |
-          cat parts/payload_core.zip.part* > payload_core.zip
-          ls -la payload_core.zip
-          echo "8094ea3645ae66258371494ccb0f48c49011f51d51363981f4861c85bf31a733  payload_core.zip" | sha256sum -c -
-      - name: Upload assembled file
-        env:
-          GH_TOKEN: ${{ github.token }}
+          CUR=$(gh api repos/${{ github.repository }}/releases/tags/payload --jq '.assets[] | select(.name=="payload_core.zip") | .size' || echo 0)
+          echo "CUR_SIZE=$CUR" >> $GITHUB_ENV
+      - name: Download core from HF and verify hash
+        if: env.CUR_SIZE != env.CORE_SIZE
         run: |
-          gh release upload payload payload_core.zip --repo ${{ github.repository }} --clobber
-      - name: Delete parts
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          for f in parts/*; do gh release delete-asset payload "$(basename "$f")" --repo ${{ github.repository }} -y || true; done
+          curl -sL --retry 5 -o payload_core.zip "$HF_BASE/payload_core.zip"
+          ls -l payload_core.zip
+          test "$(stat -c%s payload_core.zip)" = "$CORE_SIZE"
+          echo "$CORE_HASH  payload_core.zip" | sha256sum -c -
+      - name: Upload core to release
+        if: env.CUR_SIZE != env.CORE_SIZE
+        run: gh release upload payload payload_core.zip --clobber --repo ${{ github.repository }}
+      - name: Sync version.txt (always last)
+        run: gh release upload payload version.txt --clobber --repo ${{ github.repository }}
+

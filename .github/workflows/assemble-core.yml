@@ -1,6 +1,8 @@
 name: assemble-core
 on:
   workflow_dispatch:
+  push:
+    branches: [assemble-core-run]
 permissions:
   contents: write
 jobs:
